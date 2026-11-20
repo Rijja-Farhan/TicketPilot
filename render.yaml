@@ -1,0 +1,34 @@
+# Render blueprint: ONE free web service (docs/plan-live.md phase 6, docs/spec-live.md 'Deployment').
+# Free services have no persistent disk, so state (tickets, approvals, the audit log) resets whenever the service sleeps, restarts or
+# redeploys. That is accepted for a demo and shown in the staff view as "Demo state since ...". Upgrade path: plan: starter plus a disk
+# mounted at TICKETPILOT_AMBIENT_DIR; no code changes.
+services:
+  - type: web
+    name: ticketpilot
+    runtime: python
+    plan: free
+    buildCommand: bash tools/render_build.sh
+    startCommand: python -m ticketpilot.ambient serve --host 0.0.0.0 --inprocess-api    # the port comes from $PORT
+    healthCheckPath: /health
+    autoDeploy: false                  # a push must not wipe the demo state mid-demo; deploy by hand
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: LLM_PROVIDER
+        value: groq
+      - key: GROQ_API_KEY
+        sync: false                    # entered in the Render dashboard; never committed
+      - key: TICKETPILOT_REVIEWER_USER
+        sync: false
+      - key: TICKETPILOT_REVIEWER_PASSWORD
+        sync: false
+      - key: TICKETPILOT_SESSION_SECRET
+        generateValue: true
+      - key: TICKETPILOT_TRUST_PROXY   # Render's proxy sets X-Forwarded-For / -Proto; needed for per-IP limits and the secure cookie
+        value: "1"
+      - key: TICKETPILOT_RETRIEVAL_MODE
+        value: bm25
+      - key: TICKETPILOT_APPROVAL_OVERDUE_S
+        value: "900"                   # 15 minutes, so escalation is visible in a demo (the default is 4 hours)
+      - key: TICKETPILOT_DAILY_TRIAGE_CAP
+        value: "300"

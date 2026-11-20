@@ -72,6 +72,15 @@ python evals/reward.py                                                  # reward
 45 cases in `evals/cases/` (spec: `docs/spec-a6.md`), 14 held out. Results go to `evals/results/` (gitignored). Write-up: `docs/a6-eval.md`, `docs/a6-classifier.md`, `docs/a6-judge-calibration.md`, `docs/a6-reward-design.md`.
 
 
+## Live tickets (portal, staff view, deploy)
+```bash
+LLM_PROVIDER=fake python -m ticketpilot.ambient serve --inprocess-api     # portal /portal, staff view /ops, one process, no ports to wire
+python tools/sim/live_traffic.py --url http://127.0.0.1:8100 start outage --speed 10     # synthetic traffic scenarios
+python tools/gen/make_sim_pool.py                                         # the simulator's text pool (train split only; already committed)
+bash tools/render_build.sh                                                # what the Render build runs (see render.yaml)
+```
+Customers file tickets on `/portal` and see only four statuses plus approved answers. Staff sign in at `/login`, watch the agent on `/ops`, approve replies and holding replies, and start traffic scenarios. Design: `docs/spec-live.md`; run it and demo it: `docs/demo-live.md`; decisions: `docs/decisions.md`.
+
 ## Ambient agent (A7)
 ```bash
 python -m ticketpilot.ambient replay data/stream/eval.jsonl --offline      # whole pipeline, scripted model, no network

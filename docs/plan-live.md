@@ -22,6 +22,13 @@ A7 has the pipeline: `Intake.admit` (dedupe, rate cap, back-pressure), a durable
 - **No third parties.** No outside accounts and no 24-hour reply window.
 - **Replies stay internal.** A delivered reply is a write inside our own system, so no step acts on the outside world. WhatsApp moves to "later" (section 9).
 
+## Status (2026-11-20)
+Phases 0 to 7 are built and tested; phase 8 (email) is not built. Where the build differs from this plan, `docs/spec-live.md` and `docs/decisions.md` are the record. In short:
+- Phase 3's staff view is a new page, `/ops`, not an extension of `/ui`. The inbox is a snapshot of the newest 50, not an incremental feed.
+- Phase 4's generators live in `ticketpilot/ambient/sim.py` (the server imports them); `tools/sim/live_traffic.py` is only the remote control.
+- Phase 6 retrieval uses a hash index with BM25, and the classifier model is committed (see phase 6). The Render deploy itself needs the owner's account and has not been done.
+- Phase 7: `fraud_security` and `other` incidents alert staff but get no holding reply.
+
 ## Order of implementation
 Each phase is one branch and one PR under about 400 changed lines, citing `docs/spec-live.md`.
 
@@ -45,8 +52,8 @@ Written before code. Decisions also go in `docs/decisions.md`.
   - subject (required), description (required) and an optional transaction ID chosen from the customer's own transactions.
   - Whether the transaction is carried as a new optional `Event` field or appended to the body as system-provided context. This matters for the "amount must come from the ticket" output check.
 - **Customer-facing statuses:**
-  - The mapping from internal state to what the customer sees: `received`, `in review`, `answered`, `closed`.
-  - Internal detail never reaches the portal: category, priority, quarantine, unapproved drafts and dedupe links. A quarantined ticket shows `received`.
+  - The mapping from internal state to what the customer sees: `received`, `with our team`, `answered`, `linked to NP-xxxxxx`. See `docs/spec-live.md`.
+  - Internal detail never reaches the portal: category, priority, quarantine and unapproved drafts. A quarantined ticket shows `with our team`.
 - **Live ticks:** in live mode the detector and escalation run on wall-clock time. Live events carry the current time.
   - Replayed events with old timestamps must not enter a live store; the reason is in the risks section.
 - **Detector warm-up:** the baseline needs 12 buckets (1 hour) of history. Two choices:
@@ -92,7 +99,7 @@ Written before code. Decisions also go in `docs/decisions.md`.
 
 **Tests:**
 - No internal field is ever in the response, checked against a list of forbidden keys.
-- A quarantined ticket shows `received`.
+- A quarantined ticket shows `with our team`.
 - A rejected draft never appears.
 - One customer cannot see another's tickets through this route (the ID in the path must match the ticket's customer).
 
@@ -165,15 +172,13 @@ The target is Render's free tier. Free web services have no persistent disk, los
   - Between demos it may sleep; losing state then is fine.
   - Keeping it up longer needs an external pinger on `/health` every 10 minutes, such as cron-job.org or a scheduled GitHub Action.
   - One always-on service uses about 744 hours in a 31-day month, just inside the 750 free hours. So only this one free service in the workspace may be kept awake around the clock.
-- **Build:**
-  - `pip install -r requirements.txt`
-  - `python -m ticketpilot.ingest`, which builds `data/index/`.
-  - `ml/train.py`, which builds `ml/artifacts/model.joblib`. That file is gitignored, so it's rebuilt on every deploy. Training uses the fixed train split only.
-  - Download the fastembed model (`BAAI/bge-small-en-v1.5`) into a directory inside the build, so a cold start does not download it again.
-- **Memory:**
-  - Free instances are small (512 MB; check the current limit). Before the first deploy, measure peak memory locally with fastembed and the classifier loaded during a simulated burst.
-  - If it is too close to the limit, run production with `EMBEDDINGS_PROVIDER=hash`. Record that in `docs/decisions.md` with the retrieval-quality cost from the A4 retrieval eval.
-- **Cold start:** waking takes about a minute, plus model load. The portal shows "waking up, retrying" instead of an error.
+- **Build:** `bash tools/render_build.sh`.
+  - Installs `requirements-render.txt`: the same packages minus fastembed, pytest and pillow, with the scikit-learn family pinned.
+  - Builds the retrieval index with hash embeddings (`python -m ticketpilot.ingest`).
+  - Fails the deploy if the classifier does not load, the simulator pool is missing, or the index was not built.
+  - **Changed from the first plan:** the build does not run `ml/train.py` (its data comes from gitignored raw downloads), so the trained model is committed. It does not cache the fastembed model either; see Memory.
+- **Memory (measured, not assumed):** peak about 454 MB with fastembed, about 206 MB with a hash index, about 203 MB with a hash index and BM25 retrieval, against a free instance of about 512 MB. The service runs the last (`TICKETPILOT_RETRIEVAL_MODE=bm25`). On the A4 grid that retrieves 16/18 at recall@3 with MRR 0.96, against 18/18 and 0.91 for fastembed hybrid; one or two misses of 18 is noise. Recorded in `docs/decisions.md`.
+- **Cold start:** waking takes about a minute, plus model load. The portal shows "the service is waking up" instead of a raw error.
 - **Env vars**, set in the dashboard and never in the repo:
   - `PYTHON_VERSION=3.12`
   - `LLM_PROVIDER` and its key
@@ -235,9 +240,9 @@ The target is Render's free tier. Free web services have no persistent disk, los
 - **Free-hour budget.** Keeping the service awake around the clock uses almost all 750 monthly hours. A second always-on free service in the same workspace would get suspended before the month ends.
 
 ## Open questions (needed before phase 1)
-1. Phase 8 (email): build it, or stop after phase 7?
+1. Phase 8 (email): build it, or stop after phase 7? Not built.
 
-Decided: the Render free tier with one service and ephemeral state (phase 6). The index and classifier are built at deploy time. The simulator runs from a laptop.
+Decided: the Render free tier with one service and ephemeral state (phase 6). The index is built at deploy time (hash embeddings); the classifier is committed. The simulator runs from a laptop.
 
 ## 9. Later
 - A WhatsApp (Twilio) or Telegram channel through the same adapter interface, with message grouping for chat fragments.

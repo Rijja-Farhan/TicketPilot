@@ -34,6 +34,16 @@ class AuditLog:
             return []
         return [json.loads(line) for line in self.path.read_text().splitlines() if line.strip()]
 
+    def _lines(self) -> list[str]:
+        return [ln for ln in self.path.read_text().splitlines() if ln.strip()] if self.path.exists() else []
+
+    def since(self, seq: int, limit: int = 200) -> list[dict]:
+        """Entries after `seq` (-1 for the start). An entry's seq is its line number, which `verify` enforces, so this skips parsing."""
+        return [json.loads(ln) for ln in self._lines()[seq + 1: seq + 1 + limit]]
+
+    def tail(self, n: int) -> list[dict]:
+        return [json.loads(ln) for ln in self._lines()[-n:]] if n > 0 else []
+
     def verify(self) -> tuple[bool, str]:
         prev = GENESIS
         for i, e in enumerate(self.read()):

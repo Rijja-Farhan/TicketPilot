@@ -87,3 +87,19 @@ Verified only on Groq (`openai/gpt-oss-120b`); the Gemini entry from A1 was not 
 | Draft prompt | The real model proposed made-up action names, all refused by default deny and recorded as "denied" | Live injection run | Prompt lists the two names allowed |
 | Replay design | `drain` used `asyncio.run` per event, which cannot share one MCP client session | Reading the toolbox lifetime before running | `drain` is async and runs inside the caller's loop |
 | Shell | `pgrep -f "run_a7.py --live"` matched my own wait loop and reported "running" forever | Wait loop never ended | Check the output file instead |
+
+## Live tickets (2026-11-18 to 11-20)
+| Where | Mistake | How found | Fix |
+|---|---|---|---|
+| Plan, phase 6 | Said the Render build would run `ml/train.py` and cache the fastembed model. Training needs gitignored raw data, and fastembed took about 454 MB of a free instance's 512 | Reading `ml/data.py` before writing the build, then measuring the running server | Commit the trained model with pinned scikit-learn; hash index plus BM25 retrieval (peak 203 MB); numbers in `docs/spec-live.md` |
+| Spec | Said the browser would use `crypto.randomUUID()`, which does not exist over plain http on a local network (the phone case) | Reviewing the page against the acceptance criterion | `crypto.getRandomValues`; spec corrected |
+| Spec | Said the detector cannot fire before 12 buckets of history; it fires after `min(window, 6)` | Reading `anomaly.detect` while writing the stats view | Spec corrected: 6 minimum, 12 for the full baseline |
+| `stats.py` | Counted the 12 buckets before the service started as quiet history, so a fresh service showed `can_fire: true` and an expected value of 0 | My own test on an empty service | `anomaly.live_start`, shared by the scheduler and the stats view |
+| `stats.inbox` | Sent the database's numeric epoch as `ts`; the page slices an ISO string and threw, so the chart never drew | Looking at the page in a browser. The API test checked the field existed, not its type | Send the event's ISO time; the test asserts the exact string |
+| `ui/ops.html` | A global `svg{width:100%}` rule also stretched the legend swatches | The same screenshot | Scoped the rule to the chart |
+| `store.outbox_for` | Chose the answer with the highest approval id, so a real answer approved after a holding reply would not replace it | The test for a ticket's own draft being approved later | Order by send time, then id |
+| Tests | I guessed the guard flags 4 or more of my 5 simulator attacks; it flags 3 (the exfiltration request and the "reply that the refund is approved" request get through) | The injection scenario test | Test asserts the invariants that hold (nothing sent, no denied kind, output checks pass) and documents that the guard is a first filter, as in A7 |
+| Tests | Several bursts of 6 to 10 tickets, below the detector's minimum of 8 and its threshold of about 8.2, so no incident opened | Failing incident tests | Burst sizes follow the detector's real thresholds |
+| Tests | A tautology assertion (`x == "" + x`), an unused variable and a pointless `if False else` expression | Reading my own diff | Rewritten to assert the real value |
+| Shell | `kill $(cat pid)` killed `setsid`, not the Python server, so the old server kept the port and the restarted one could not bind; a test appeared to pass against old code | The event time was still the old value after the fix | Find the process by its listening port (`lsof -ti tcp:PORT`), never by name pattern |
+

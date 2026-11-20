@@ -86,8 +86,20 @@ def _strip_header(text: str) -> str:
     return text.split("\n", 1)[1] if text.startswith("[") and "\n" in text else text
 
 
+MODES = ("bm25", "dense", "hybrid")
+
+
+def retrieval_mode() -> str:
+    """`hybrid` (the A4 choice) unless TICKETPILOT_RETRIEVAL_MODE says otherwise. `bm25` never calls an embedder, which is what lets the
+    free-tier deployment skip the embedding model (docs/decisions.md 2026-11-20). An unknown value is a configuration error."""
+    mode = os.environ.get("TICKETPILOT_RETRIEVAL_MODE") or RETRIEVAL_MODE
+    if mode not in MODES:
+        raise ValueError(f"TICKETPILOT_RETRIEVAL_MODE must be one of {', '.join(MODES)}, got {mode!r}")
+    return mode
+
+
 def _search_index(index: Index, query: str, k: int, include_superseded: bool) -> list[Doc]:
-    hits = index.search(query, k=k, mode=RETRIEVAL_MODE, require_lexical=True,
+    hits = index.search(query, k=k, mode=retrieval_mode(), require_lexical=True,
                         statuses=WITH_HISTORY if include_superseded else CURRENT)
     grouped: dict[str, list] = {}
     for h in hits:  # one Doc per source document, in rank order, carrying only the chunks that matched

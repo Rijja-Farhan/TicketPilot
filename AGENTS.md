@@ -32,6 +32,10 @@ TicketPilot: an operations agent. See `docs/domain.md` for the business context 
 - Ambient (A7): `.venv/bin/python -m ticketpilot.ambient replay data/stream/eval.jsonl --offline`; `approvals list`; `verify-audit`; eval `PYTHONPATH=. .venv/bin/python evals/run_a7.py --offline`; red team `PYTHONPATH=. .venv/bin/python evals/redteam_a7.py`; cost `python -m ticketpilot.ambient.cost A7_OFFLINE.json A7_LIVE.json`.
 - The A7 streams in `data/stream/` are fixed (checksums); never regenerate them or tune the detector's k on `eval.jsonl`. The ambient agent never sends or executes: replies wait for `approvals`, and unknown actions are denied in `ticketpilot/ambient/policy.py`.
 - Eval gold is written before a run; held-out case outputs are not read until the final report; the dev/held-out split (`evals/cases/SPLIT.sha256`) is fixed. Never tune on the classifier test set.
+- Live service (spec-live): `.venv/bin/python -m ticketpilot.ambient serve --inprocess-api` (portal `/portal`, staff view `/ops`); traffic: `.venv/bin/python tools/sim/live_traffic.py --url URL start SCENARIO`; Render build: `bash tools/render_build.sh`; the deployed dependency set is `requirements-render.txt`.
+- The simulator's text is `data/sim/pool.jsonl` (classifier TRAIN rows only; `tools/gen/make_sim_pool.py` refuses to overwrite). Never put val, test or `data/stream/` text in it.
+- Staff routes need a signed session (`ticketpilot/ambient/auth.py`); never log or commit the reviewer password, the session secret or the alert webhook URL. `send_reply_batch` is code-only: a model may never propose it (`policy.decide(..., from_model=True)`).
+- The committed `ml/artifacts/model.joblib` must load under the pinned scikit-learn in `requirements-render.txt`; retrain and re-pin together.
 - Plain `openai` SDK only; no LangChain-style frameworks.
 - The train/val/test split in `data/splits/` is fixed; never regenerate it, never tune on the test set.
 - Tools return data or the error contract `{error: {code, message, retryable}}`; never raise from a tool. Writes are gated in `ticketpilot/agent.py` (assistant) and denied in `ticketpilot/coworker.py` (coworker), not only in prompts.

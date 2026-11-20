@@ -19,7 +19,8 @@ data/processed/
 *.db
 
 # Models and traces
-ml/artifacts/
+ml/artifacts/*
+!ml/artifacts/model.joblib
 traces/
 
 # Editor / OS

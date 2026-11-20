@@ -160,7 +160,7 @@ class Triage:
                     risky = prio == "p1" or customer.get("status") != "active"
                     self._approval(event, "send_reply", {"reply": reply, "category": category, "priority": prio}, OWNERS["fraud_security"] if risky else owner, risky)
                 for a in out.proposed_actions:
-                    d = policy.decide(a)
+                    d = policy.decide(a, from_model=True)
                     self.audit.append(eid, "model_action", "refused" if d.tier == "denied" else "queued", tier=d.tier, actor="policy", reason=d.rule, proposed=a, canonical=d.action)
                     if d.tier == "denied":
                         ann["denied_actions"].append(d.action)
@@ -171,12 +171,16 @@ class Triage:
         return ann
 
 
-async def drain(store, triage: Triage, *, lease_s: float = 60.0, limit: int | None = None, wall=time.time, crash_after: int | None = None) -> int:
+async def drain(store, triage: Triage, *, lease_s: float = 60.0, limit: int | None = None, wall=time.time, crash_after: int | None = None,
+                gate=None) -> int:
     """Process queued events until the queue is empty. A worker that dies mid-event leaves it `processing`; the next call
-    re-claims it after the lease. `crash_after` simulates a hard stop after claiming N events (for tests)."""
+    re-claims it after the lease. `crash_after` simulates a hard stop after claiming N events (for tests).
+    `gate()` is asked before each claim; False stops the pass and leaves everything queued (the daily cap)."""
     from ticketpilot.ambient.events import Event as E
     done = claimed = 0
     while limit is None or done < limit:
+        if gate is not None and not gate():
+            break
         row = store.claim(wall(), lease_s)
         if row is None:
             break

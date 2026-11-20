@@ -1,0 +1,16 @@
+# What the Render service installs (docs/plan-live.md phase 6). The same packages as requirements.txt minus what a deployed service never
+# imports: fastembed (retrieval runs on BM25 over a hash-built index), pytest and pillow. The scikit-learn family is PINNED to the
+# versions that saved ml/artifacts/model.joblib, because a joblib file is only guaranteed to load under the version that wrote it.
+openai>=3.42
+pydantic>=2.14
+rank-bm25>=0.2.2
+python-dotenv>=1.2
+mcp>=2.3
+fastapi>=0.162
+uvicorn>=0.54
+httpx>=0.28
+jsonschema>=4.26
+numpy==2.5.4
+scikit-learn==1.9.1
+scipy==1.18.1
+joblib==1.6.0

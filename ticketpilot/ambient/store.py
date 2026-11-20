@@ -20,6 +20,9 @@ CREATE TABLE IF NOT EXISTS approvals(
   UNIQUE(event_id, kind));
 CREATE TABLE IF NOT EXISTS alerts(id INTEGER PRIMARY KEY AUTOINCREMENT, bucket_ts REAL, data TEXT, UNIQUE(bucket_ts));
 CREATE TABLE IF NOT EXISTS outbox(approval_id INTEGER PRIMARY KEY, event_id TEXT, text TEXT, sent_ts REAL);
+CREATE TABLE IF NOT EXISTS incidents(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT, opened_ts REAL, alert_bucket_ts REAL UNIQUE, status TEXT, text TEXT, approval_id INTEGER);
+CREATE TABLE IF NOT EXISTS incident_members(incident_id INTEGER, event_id TEXT, PRIMARY KEY(incident_id, event_id));
 """
 
 
@@ -42,6 +45,25 @@ class Store:
     # --- events / queue -----------------------------------------------------------------------------------------------
     def event_row(self, event_id: str):
         return self.db.execute("SELECT * FROM events WHERE event_id=?", (event_id,)).fetchone()
+
+    def claimed_since(self, ts: float) -> int:
+        """How many events a worker has claimed since `ts` (an event counts once, however many times it is retried)."""
+        return self.db.execute("SELECT COUNT(*) FROM events WHERE claimed_at>=?", (ts,)).fetchone()[0]
+
+    def recent_events(self, limit: int) -> list[dict]:
+        """The newest `limit` events with their annotation, for the staff inbox."""
+        rows = self.db.execute("SELECT e.seq, e.event_id, e.status, e.duplicate_of, e.customer_id, e.ts, e.payload, e.attempts, a.data "
+                               "FROM events e LEFT JOIN annotations a ON a.event_id=e.event_id ORDER BY e.seq DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(r) | {"annotation": json.loads(r["data"]) if r["data"] else None} for r in rows]
+
+    def customer_events(self, customer_id: str) -> list:
+        """Every event row of one customer, newest first (the customer portal's view)."""
+        return self.db.execute("SELECT * FROM events WHERE customer_id=? ORDER BY seq DESC", (customer_id,)).fetchall()
+
+    def outbox_for(self, event_id: str) -> dict | None:
+        """The latest message sent for an event (a holding reply can be followed by a real answer; the customer sees the newest)."""
+        r = self.db.execute("SELECT * FROM outbox WHERE event_id=? ORDER BY sent_ts DESC, approval_id DESC LIMIT 1", (event_id,)).fetchone()
+        return dict(r) if r else None
 
     def insert_event(self, event, priority: int, status: str, norm: str, duplicate_of: str | None = None) -> None:
         self.db.execute("INSERT INTO events(event_id,payload,priority,status,duplicate_of,ts,customer_id,norm) VALUES(?,?,?,?,?,?,?,?)",
@@ -125,3 +147,45 @@ class Store:
         rows = self.db.execute("SELECT e.ts, e.event_id, a.data FROM events e LEFT JOIN annotations a ON a.event_id=e.event_id "
                                "WHERE e.status IN ('pending','processing','done') ORDER BY e.ts").fetchall()
         return [(r[0], r[1], (json.loads(r[2]).get("category") if r[2] else None) or "unclassified") for r in rows]
+
+    # --- incidents (spec-live 'Incidents and staff alerts') --------------------------------------------------------------
+    def add_incident(self, category: str, opened_ts: float, alert_bucket_ts: float, text: str) -> int | None:
+        cur = self.db.execute("INSERT OR IGNORE INTO incidents(category,opened_ts,alert_bucket_ts,status,text) VALUES(?,?,?,'open',?)",
+                              (category, opened_ts, alert_bucket_ts, text))
+        return cur.lastrowid if cur.rowcount else None
+
+    def incident(self, incident_id: int) -> dict | None:
+        r = self.db.execute("SELECT * FROM incidents WHERE id=?", (incident_id,)).fetchone()
+        return dict(r) if r else None
+
+    def incidents(self, status: str | None = None) -> list[dict]:
+        q = "SELECT * FROM incidents" + (" WHERE status=?" if status else "") + " ORDER BY id"
+        return [dict(r) for r in self.db.execute(q, (status,) if status else ())]
+
+    def update_incident(self, incident_id: int, **fields) -> None:
+        sets = ",".join(f"{k}=?" for k in fields)
+        self.db.execute(f"UPDATE incidents SET {sets} WHERE id=?", (*fields.values(), incident_id))
+
+    def add_member(self, incident_id: int, event_id: str) -> bool:
+        return self.db.execute("INSERT OR IGNORE INTO incident_members(incident_id,event_id) VALUES(?,?)", (incident_id, event_id)).rowcount > 0
+
+    def members(self, incident_id: int) -> list[str]:
+        return [r[0] for r in self.db.execute("SELECT event_id FROM incident_members WHERE incident_id=? ORDER BY rowid", (incident_id,))]
+
+    def incident_candidates(self, category: str, since_ts: float, until_ts: float) -> list[str]:
+        """Admitted, classified, not-quarantined, not-yet-answered tickets of one category inside a window (event time)."""
+        rows = self.db.execute(
+            "SELECT e.event_id FROM events e JOIN annotations a ON a.event_id=e.event_id "
+            "WHERE e.status IN ('pending','processing','done') AND e.ts>=? AND e.ts<? AND json_extract(a.data,'$.category')=? "
+            "AND COALESCE(json_extract(a.data,'$.quarantined'),0)=0 AND e.event_id NOT IN (SELECT event_id FROM outbox) ORDER BY e.seq",
+            (since_ts, until_ts, category)).fetchall()
+        return [r[0] for r in rows]
+
+    def summary_counts(self, since_ts: float) -> dict:
+        """What the shift summary reports for events since `since_ts` (event time)."""
+        one = lambda q: self.db.execute(q, (since_ts,)).fetchone()[0]                # noqa: E731
+        return {"admitted": one("SELECT COUNT(*) FROM events WHERE ts>=? AND status IN ('pending','processing','done')"),
+                "duplicates": one("SELECT COUNT(*) FROM events WHERE ts>=? AND status='duplicate'"),
+                "shed": one("SELECT COUNT(*) FROM events WHERE ts>=? AND status='shed'"),
+                "quarantined": one("SELECT COUNT(*) FROM events e JOIN annotations a ON a.event_id=e.event_id "
+                                   "WHERE e.ts>=? AND json_extract(a.data,'$.quarantined')=1")}

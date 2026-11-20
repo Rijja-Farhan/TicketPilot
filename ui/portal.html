@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Northwind Pay Help Centre</title>
+<style>
+:root{--bg:#f3f5f7;--surface:#fff;--line:#e0e5ea;--line-strong:#c9d2da;--fg:#16202a;--muted:#5b6875;--accent:#0a6c94;--accent-fg:#fff;
+  --warn-t:#fbefdc;--warn:#9c5d0c;--ok-t:#e0f2e8;--ok:#1c7c4d;--bad-t:#fbe5e2;--bad:#bb372c;
+  --f-sans:system-ui,-apple-system,"Segoe UI",sans-serif;--f-mono:ui-monospace,Menlo,Consolas,monospace}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1418;--surface:#161d23;--line:#25303a;--line-strong:#334150;--fg:#e3e9ef;--muted:#9ba8b5;
+  --accent:#55b6de;--accent-fg:#06212d;--warn-t:#33250f;--warn:#e3a54d;--ok-t:#12301f;--ok:#4fc38b;--bad-t:#3a1916;--bad:#f2796e;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 var(--f-sans);padding:24px max(16px,env(safe-area-inset-right)) 56px max(16px,env(safe-area-inset-left))}
+main{max-width:640px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+h1{font-size:24px;margin:0}h2{font-size:15px;margin:0 0 8px}p{margin:0}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px}
+.demo{background:var(--warn-t);color:var(--warn);border-radius:8px;padding:10px 12px;font-size:14px}
+.muted{color:var(--muted);font-size:14px}
+label{display:block;font-weight:600;font-size:14px;margin:12px 0 4px}
+select,input[type=text],textarea{width:100%;font:inherit;color:var(--fg);background:var(--surface);border:1px solid var(--line-strong);border-radius:8px;padding:9px 10px}
+textarea{min-height:130px;resize:vertical}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button{font:inherit;font-weight:600;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface);color:var(--fg);padding:8px 12px;cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg);padding:10px 18px;margin-top:14px}
+button:disabled{opacity:.5;cursor:not-allowed}
+.txn{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:8px 0;border-top:1px solid var(--line)}
+.txn:first-of-type{border-top:0}.txn .m{min-width:0}.txn small{color:var(--muted);font-family:var(--f-mono)}
+.chip{display:flex;gap:8px;align-items:center;justify-content:space-between;background:var(--ok-t);color:var(--ok);border-radius:8px;padding:8px 10px;margin-top:12px}
+.msg{border-radius:8px;padding:10px 12px}.msg.ok{background:var(--ok-t);color:var(--ok)}.msg.bad{background:var(--bad-t);color:var(--bad)}
+.tk{padding:10px 0;border-top:1px solid var(--line)}.tk:first-of-type{border-top:0}.tk .top{display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap}
+.tk .ans{white-space:pre-wrap;background:var(--ok-t);color:var(--fg);border-radius:8px;padding:8px 10px;margin-top:6px}
+.st{font-size:12.5px;font-weight:600;padding:1px 8px;border-radius:999px;border:1px solid var(--line-strong)}.st.answered{background:var(--ok-t);color:var(--ok);border-color:transparent}
+.hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <div><h1>Northwind Pay Help Centre</h1><p class="muted">Tell us what went wrong and our team will look into it.</p></div>
+  <p class="demo">Demo with synthetic data. Pick any demo customer below. Do not type real personal or account details.</p>
+
+  <section class="card">
+    <label for="cust" style="margin-top:0">Demo customer</label>
+    <select id="cust"><option value="">Loading…</option></select>
+  </section>
+
+  <section class="card" id="txns" hidden>
+    <h2>Recent payments</h2>
+    <p class="muted" style="margin-bottom:6px">Something wrong with one of these? Pick it and we will attach the details.</p>
+    <div id="txnlist"></div>
+  </section>
+
+  <form class="card" id="form" autocomplete="off" hidden>
+    <h2>Report a problem</h2>
+    <div id="chip" class="chip" hidden><span id="chiptext"></span><button type="button" id="unpick">Remove</button></div>
+    <label for="subject">Subject</label>
+    <input type="text" id="subject" maxlength="200" required>
+    <label for="desc">What happened?</label>
+    <textarea id="desc" maxlength="3800" required></textarea>
+    <div class="hp" aria-hidden="true"><label>Leave this empty<input type="text" id="website" tabindex="-1" autocomplete="off"></label></div>
+    <button class="primary" id="send" type="submit">Send</button>
+  </form>
+  <div id="result" role="status" hidden></div>
+
+  <section class="card" id="mine" hidden>
+    <h2>My tickets</h2>
+    <p class="muted" id="none">Nothing filed yet.</p>
+    <div id="mylist"></div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let customer = '', txn = null, submissionId = newId(), poll = null;
+
+// 32 hex characters. getRandomValues works over plain http on a local network, where crypto.randomUUID does not.
+function newId(){ return Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join(''); }
+function show(kind, text){ const r = $('result'); r.className = 'msg ' + kind; r.textContent = text; r.hidden = false; }
+async function api(path, opts){
+  let res;
+  try { res = await fetch(path, opts); }
+  catch (e) { throw new Error('Cannot reach the service. If it was idle it may be waking up; please try again in a minute.'); }
+  if (res.status >= 502 && res.status <= 504) throw new Error('The service is waking up. Please try again in a minute.');
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error ? body.error.message : 'Something went wrong (' + res.status + ')');
+  return body;
+}
+function pick(t){
+  txn = t; $('chip').hidden = !t;
+  if (t){ $('chiptext').textContent = `Attached: ${t.merchant}, ${t.amount.toFixed(2)} ${t.currency}, ${t.date}`; if (!$('subject').value) $('subject').value = `Problem with my payment to ${t.merchant}`; $('form').scrollIntoView({behavior:'smooth'}); }
+}
+async function loadMine(){
+  if (!customer) return;
+  try {
+    const { tickets } = await api(`/portal/customers/${customer}/tickets`);
+    $('none').hidden = tickets.length > 0;
+    $('mylist').replaceChildren(...tickets.map(t => {
+      const d = document.createElement('div'); d.className = 'tk';
+      const top = document.createElement('div'); top.className = 'top';
+      const left = document.createElement('div');
+      left.append(Object.assign(document.createElement('strong'), { textContent: t.subject }), Object.assign(document.createElement('div'), { className: 'muted', textContent: `${t.ref} · ${t.submitted_at.replace('T', ' ').replace('Z', ' UTC')}` }));
+      top.append(left, Object.assign(document.createElement('span'), { className: 'st' + (t.status === 'answered' ? ' answered' : ''), textContent: t.status }));
+      d.append(top); if (t.answer) d.append(Object.assign(document.createElement('div'), { className: 'ans', textContent: t.answer }));
+      return d;
+    }));
+  } catch (e) { /* the next poll retries */ }
+}
+async function chooseCustomer(){
+  customer = $('cust').value; pick(null); $('result').hidden = true; clearInterval(poll);
+  $('txns').hidden = $('form').hidden = $('mine').hidden = !customer; if (!customer) return;
+  loadMine(); poll = setInterval(loadMine, 3000);
+  try {
+    const { transactions } = await api(`/portal/customers/${customer}/transactions`);
+    $('txnlist').replaceChildren(...transactions.map(t => {
+      const row = document.createElement('div'); row.className = 'txn';
+      const m = document.createElement('div'); m.className = 'm';
+      m.append(Object.assign(document.createElement('div'), { textContent: t.merchant }), Object.assign(document.createElement('small'), { textContent: `${t.amount.toFixed(2)} ${t.currency} · ${t.date} · ${t.status}` }));
+      const b = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Problem with this payment?' }); b.onclick = () => pick(t);
+      row.append(m, b); return row;
+    }));
+  } catch (e) { show('bad', e.message); }
+}
+$('cust').onchange = chooseCustomer; $('unpick').onclick = () => pick(null);
+$('form').onsubmit = async ev => {
+  ev.preventDefault(); $('send').disabled = true; $('result').hidden = true;
+  try {
+    const out = await api('/portal/tickets', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+      submission_id: submissionId, customer_id: customer, subject: $('subject').value, description: $('desc').value, txn_id: txn ? txn.txn_id : null, website: $('website').value }) });
+    show('ok', `Thank you. Your reference is ${out.ref}. We will reply here once our team has reviewed it.`);
+    $('subject').value = $('desc').value = ''; pick(null); submissionId = newId(); loadMine();   // a retry before success reuses the same id, so it cannot double-file
+  } catch (e) { show('bad', e.message); }
+  $('send').disabled = false;
+};
+api('/portal/customers').then(({ customers }) => {
+  $('cust').replaceChildren(new Option('Choose a demo customer…', ''), ...customers.map(c => new Option(`${c.name} (${c.customer_id})`, c.customer_id)));
+}).catch(e => { $('cust').replaceChildren(new Option('Could not load customers', '')); show('bad', e.message); });
+</script>
+</body>
+</html>

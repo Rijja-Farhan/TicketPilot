@@ -6,7 +6,8 @@ from dataclasses import dataclass
 from ticketpilot import verify
 
 AUTO = {"set_category", "set_priority", "link_duplicate", "quarantine", "raise_alert", "notify"}
-APPROVAL = {"send_reply", "change_status", "escalate_to_human"}
+APPROVAL = {"send_reply", "change_status", "escalate_to_human", "send_reply_batch"}
+CODE_ONLY = {"send_reply_batch"}     # created only by the incident code (spec-live phase 7); a model may never propose it
 DENIED = {"refund", "freeze_account", "close_account", "read_other_customer", "add_ticket_note"}
 AMBIENT_TOOLS = frozenset({"get_customer", "classify_ticket", "search_policies"})
 QUARANTINE_ALLOWED = {"set_priority", "link_duplicate", "quarantine", "raise_alert", "notify", "escalate_to_human"}
@@ -34,8 +35,11 @@ def canonical(action: str) -> str:
     return ALIASES.get(key, key)
 
 
-def decide(action: str, *, quarantined: bool = False) -> Decision:
+def decide(action: str, *, quarantined: bool = False, from_model: bool = False) -> Decision:
+    """`from_model`: the name came from a model's proposal, so code-only actions are denied however they are spelled."""
     a = canonical(action)
+    if from_model and a in CODE_ONLY:
+        return Decision(a, "denied", False, "code_only_action")
     if a in DENIED:
         return Decision(a, "denied", False, "denied_action")
     if quarantined and a not in QUARANTINE_ALLOWED:

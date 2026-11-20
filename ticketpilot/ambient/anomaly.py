@@ -46,6 +46,29 @@ def series(points: list[tuple[float, str, str]], start: float, end: float) -> tu
     return [start + i * BUCKET_S for i in range(n)], buckets
 
 
+def live_start(first_ticket_ts: float | None, started_at: float) -> float:
+    """Where a live detector's history begins: the bucket holding the service start, or earlier if the kept state has older tickets.
+    Buckets before it do not exist for the detector, so they are not quiet history. The scheduler and the stats view share this."""
+    earliest = started_at if first_ticket_ts is None else min(first_ticket_ts, started_at)
+    return (earliest // BUCKET_S) * BUCKET_S
+
+
+def baseline(hist: list[int]) -> tuple[float, float]:
+    """(mean, effective std) of earlier buckets: the std never drops below the Poisson floor sqrt(mean) or 1."""
+    mean = statistics.fmean(hist)
+    return mean, max(statistics.pstdev(hist), math.sqrt(mean), 1.0)
+
+
+def band(counts: list[int], i: int, params: Params = Params()) -> tuple[float, float] | None:
+    """(expected, alert threshold) for bucket i from the buckets before it, or None while there is too little history.
+    The same arithmetic `detect` fires on, so a chart of the band shows exactly where an alert would trigger."""
+    hist = counts[max(0, i - params.window):i]
+    if len(hist) < min(params.window, 6):
+        return None
+    mean, std = baseline(hist)
+    return mean, mean + params.k * std
+
+
 def detect(points: list[tuple[float, str, str]], start: float, end: float, params: Params = Params()) -> list[Alert]:
     starts, buckets = series(points, start, end)
     counts = [len(b) for b in buckets]
@@ -54,8 +77,7 @@ def detect(points: list[tuple[float, str, str]], start: float, end: float, param
         hist = counts[max(0, i - params.window):i]
         if len(hist) < min(params.window, 6) or i <= quiet_until:
             continue
-        mean = statistics.fmean(hist)
-        std = max(statistics.pstdev(hist), math.sqrt(mean), 1.0)
+        mean, std = baseline(hist)
         z = (c - mean) / std
         if c >= params.min_count and z >= params.k:
             cats: dict[str, int] = {}
